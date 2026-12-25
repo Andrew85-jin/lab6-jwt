@@ -1,0 +1,117 @@
+
+
+@base = http://localhost:8080
+
+### 1. Отримати ADMIN-токен
+POST {{base}}/api/auth/token
+Content-Type: application/json
+
+{"userId":"u1","role":"ADMIN"}
+
+> {%
+    client.global.set("adminToken", response.body.token);
+    client.test("ADMIN токен видано", function () {
+        client.assert(response.status === 200, "Expected 200");
+    });
+%}
+
+### 2. Отримати USER-токен
+POST {{base}}/api/auth/token
+Content-Type: application/json
+
+{"userId":"u2","role":"USER"}
+
+> {%
+    client.global.set("userToken", response.body.token);
+%}
+
+### 3. ГОЛОВНЕ: вразливий парсер vs безпечний
+GET {{base}}/api/demo/forged?userId=attacker&role=ADMIN
+
+> {%
+    client.global.set("forgedToken", response.body.forgedToken);
+    client.test("Вразливий парсер прийняв alg:none", function () {
+        client.assert(response.body.vulnerableParser === "ACCEPTED (CWE-347)", "Expected ACCEPTED (CWE-347)");
+    });
+    client.test("Безпечний парсер заборонив alg", function () {
+        client.assert(response.body.secureParserAlgCheck.indexOf("alg not allowed: none") !== -1, "Expected alg not allowed: none");
+    });
+%}
+
+### 4. Health — публічний доступ
+GET {{base}}/api/public/health
+
+> {%
+    client.test("Health = 200", function () {
+        client.assert(response.status === 200, "Expected 200");
+    });
+%}
+
+### 5. Адмінка без токена — 401
+GET {{base}}/api/admin/data
+
+> {%
+    client.test("401 unauthorized", function () {
+        client.assert(response.status === 401, "Expected 401");
+    });
+%}
+
+### 6. Адмінка з валідним ADMIN — 200
+GET {{base}}/api/admin/data
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("200 OK", function () {
+        client.assert(response.status === 200, "Expected 200");
+    });
+%}
+
+### 7. USER намагається потрапити в адмінку — 403
+GET {{base}}/api/admin/data
+Authorization: Bearer {{userToken}}
+
+> {%
+    client.test("403 forbidden", function () {
+        client.assert(response.status === 403, "Expected 403");
+    });
+%}
+
+### 8. USER у свій профіль — 200
+GET {{base}}/api/user/me
+Authorization: Bearer {{userToken}}
+
+> {%
+    client.test("200 OK", function () {
+        client.assert(response.status === 200, "Expected 200");
+    });
+%}
+
+### 9. Невдача №1: підроблений alg:none у заголовку — 401
+GET {{base}}/api/admin/data
+Authorization: Bearer {{forgedToken}}
+
+### 10. Невдача №2 — 401
+GET {{base}}/api/admin/data
+Authorization: Bearer {{forgedToken}}
+
+### 11. Невдача №3 — 401
+GET {{base}}/api/admin/data
+Authorization: Bearer {{forgedToken}}
+
+### 12. Невдача №4 — 401
+GET {{base}}/api/admin/data
+Authorization: Bearer {{forgedToken}}
+
+### 13. Невдача №5 — 401 (тут спрацьовує бан)
+GET {{base}}/api/admin/data
+Authorization: Bearer {{forgedToken}}
+
+### 14. Фінал: навіть ВАЛІДНИЙ токен — 429
+GET {{base}}/api/admin/data
+Authorization: Bearer {{adminToken}}
+
+> {%
+    client.test("429 too_many_requests", function () {
+        client.assert(response.status === 429, "Expected 429");
+    });
+%}
